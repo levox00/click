@@ -615,3 +615,50 @@ def test_powershell_format_completion_escapes_help():
     # produced by ZshComplete.
     item = CompletionItem("--at")
     assert pc.format_completion(item) == "plain\n--at\n_"
+
+
+@pytest.mark.parametrize(
+    ("value", "expect"),
+    [
+        # A backslash is a path separator on Windows, not an escape.
+        (r"mycli sub C:\Users\ann\doc", ["mycli", "sub", r"C:\Users\ann\doc"]),
+        (r"mycli sub C:\Temp\\", ["mycli", "sub", "C:\\Temp\\\\"]),
+        (r"'C:\Program Files\'", ["C:\\Program Files\\"]),
+        # A backtick escapes the next character.
+        ("a` b", ["a b"]),
+        ("a`tb", ["atb"]),
+        # Quotes group words, and doubled quotes are literal quotes.
+        ("'a b' c", ["a b", "c"]),
+        ("'a''b'", ["a'b"]),
+        ('"a""b"', ['a"b']),
+        ('"a`"b"', ['a"b']),
+        # Unterminated quotes are tolerated for partial input.
+        ("a 'b c", ["a", "b c"]),
+        ('a "b c', ["a", "b c"]),
+        ("a '' b", ["a", "", "b"]),
+    ],
+)
+def test_split_arg_string_powershell(value, expect):
+    assert click.shell_completion._split_arg_string_powershell(value) == expect
+
+
+def test_powershell_completion_args_keep_windows_paths(monkeypatch):
+    monkeypatch.setenv("COMP_WORDS", r"cli sub C:\Users\ann\doc")
+    monkeypatch.setenv("COMP_CWORD", "3")
+    pc = PowerShellComplete(Command("cli"), {}, "cli", "_CLI_COMPLETE")
+    assert pc.get_completion_args() == (["sub", r"C:\Users\ann\doc"], "")
+
+
+@pytest.mark.parametrize(
+    ("prog_name", "expect"),
+    [
+        ("cli", "'cli'"),
+        ("my cli", "'my cli'"),
+        ("it's", "'it''s'"),
+    ],
+)
+def test_powershell_source_quotes_prog_name(prog_name, expect):
+    pc = PowerShellComplete(Command("x"), {}, prog_name, "_X_COMPLETE")
+    source = pc.source()
+    assert f"-CommandName {expect}" in source
+    assert f"& {expect} 2>$null" in source

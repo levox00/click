@@ -523,7 +523,7 @@ class PowerShellComplete(ShellComplete):
     source_template: t.ClassVar[str] = _SOURCE_POWERSHELL
 
     def get_completion_args(self) -> tuple[list[str], str]:
-        cwords = split_arg_string(os.environ["COMP_WORDS"])
+        cwords = _split_arg_string_powershell(os.environ["COMP_WORDS"])
         cword = int(os.environ["COMP_CWORD"])
         args = cwords[1:cword]
 
@@ -533,6 +533,14 @@ class PowerShellComplete(ShellComplete):
             incomplete = ""
 
         return args, incomplete
+
+    def source_vars(self) -> _SourceVarsDict:
+        rv = super().source_vars()
+        # The program name is interpolated into the script as a bare word,
+        # which PowerShell splits at spaces. Quote it as a single-quoted
+        # string, where a quote is escaped by doubling it.
+        rv["prog_name"] = "'" + rv["prog_name"].replace("'", "''") + "'"
+        return rv
 
     def format_completion(self, item: CompletionItem[str]) -> str:
         # PowerShell parses the response by splitting on newlines and
@@ -627,6 +635,79 @@ def split_arg_string(string: str) -> list[str]:
         # the partial token as-is. The quote or escape character is in
         # lex.state, not lex.token.
         out.append(lex.token)
+
+    return out
+
+
+def _split_arg_string_powershell(string: str) -> list[str]:
+    """Split a PowerShell command line into arguments.
+
+    PowerShell does not use a backslash to escape characters, since it is
+    the path separator on Windows. A backtick escapes the next character,
+    and a quote is escaped by doubling it inside a quoted string. An
+    unterminated quote is tolerated, since completion runs on partially
+    typed command lines.
+
+    :param string: String to split.
+    """
+    out: list[str] = []
+    token: list[str] = []
+    token_started = False
+    quote: str | None = None
+    i = 0
+    n = len(string)
+
+    while i < n:
+        char = string[i]
+
+        if quote is None:
+            if char.isspace():
+                if token_started:
+                    out.append("".join(token))
+                    token = []
+                    token_started = False
+            elif char in ("'", '"'):
+                quote = char
+                token_started = True
+            elif char == "`":
+                # Escape the next character. A trailing backtick is an
+                # incomplete escape, drop it.
+                i += 1
+
+                if i < n:
+                    token.append(string[i])
+                    token_started = True
+            else:
+                token.append(char)
+                token_started = True
+        elif quote == "'":
+            if char == "'":
+                if i + 1 < n and string[i + 1] == "'":
+                    token.append("'")
+                    i += 1
+                else:
+                    quote = None
+            else:
+                token.append(char)
+        else:
+            if char == '"':
+                if i + 1 < n and string[i + 1] == '"':
+                    token.append('"')
+                    i += 1
+                else:
+                    quote = None
+            elif char == "`":
+                i += 1
+
+                if i < n:
+                    token.append(string[i])
+            else:
+                token.append(char)
+
+        i += 1
+
+    if token_started:
+        out.append("".join(token))
 
     return out
 
